@@ -453,32 +453,35 @@
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
-    var started = Date.now(), seen = false, tick = 0, asking = false, seenVisible = false;
+    var started = Date.now(), seen = false, asking = false, seenVisible = false, lastAsk = 0, lastRunCheck = 0;
     state.returnInfo = 'beobachte ' + name;
     watchTimer = setInterval(function () {
       var age = Date.now() - started;
       if (!document.hidden && age > 5000) { stopWatch(); state.returnInfo = 'beendet (Apple Like wieder sichtbar)'; return; }
       if (age > 12 * 3600 * 1000) { stopWatch(); return; }
-      P.isRunning(appId, function (running) {
+      if (Date.now() - lastRunCheck > 500) { lastRunCheck = Date.now(); P.isRunning(appId, function (running) {
         if (running) { seen = true; return; }
         if (seen || age > 20000) { stopWatch(); state.returnInfo = name + ' wurde beendet → zurück zu Apple Like'; P.bringSelfToFront(); }
-      });
-      // Home in der geöffneten App: die App läuft weiter, ist aber nicht mehr sichtbar
-      if (state.homeReturn && age > 1500 && !asking && (++tick % 2 === 0)) {
-        asking = true;
-        var t0 = Date.now();
+      }); }
+      // Home in der geöffneten App: die App läuft weiter, ist aber nicht mehr sichtbar.
+      // Dauerabfrage: neue Frage, sobald die alte beantwortet ist (frühestens alle 150 ms).
+      if (state.homeReturn && age > 1500 && !asking && Date.now() - lastAsk > 150) {
+        asking = true; lastAsk = Date.now();
+        var t0 = lastAsk;
         P.appVisible(appId, function (vis) {
-          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : (vis ? 'sichtbar' : 'nicht sichtbar') + ' (' + (Date.now() - t0) + ' ms)' + (seenVisible || vis ? '' : ' – noch nie sichtbar gemeldet');
-          store('gh.note.visApi', state.visApi);
+          asking = false;
+          var ms = Date.now() - t0;
           if (vis === true) seenVisible = true;
-          if (vis !== false || !seenVisible) { asking = false; return; }   // erst nach einmal 'sichtbar' trauen
-          P.appVisible(appId, function (vis2) {          // sofort gegenprüfen
-            asking = false;
-            if (vis2 === false && watchTimer) { stopWatch(); note('returnInfo', 'Home in ' + name); comeBack('Home in ' + name); }
-          });
+          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : (vis ? 'sichtbar' : 'nicht sichtbar') + ' (Antwort ' + ms + ' ms)' + (seenVisible ? '' : ' – noch nie sichtbar gemeldet');
+          if (vis === false && seenVisible && watchTimer) {
+            stopWatch();
+            store('gh.note.visApi', state.visApi);
+            note('returnInfo', 'Home in ' + name + ' erkannt, Abfrage ' + ms + ' ms');
+            comeBack('Home in ' + name);
+          }
         });
       }
-    }, 300);
+    }, 100);
   }
 
   // ---------- Uhr ----------
@@ -498,7 +501,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.1.2 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.1.3 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
