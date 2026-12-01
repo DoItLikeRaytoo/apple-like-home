@@ -453,7 +453,7 @@
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
-    var started = Date.now(), seen = false, asking = false, seenVisible = false, lastAsk = 0, lastRunCheck = 0;
+    var started = Date.now(), seen = false, asking = false, seenVisible = false, lastAsk = 0, lastRunCheck = 0, falseRun = 0, falseSince = 0, flickers = 0;
     state.returnInfo = 'beobachte ' + name;
     watchTimer = setInterval(function () {
       var age = Date.now() - started;
@@ -471,12 +471,15 @@
         P.appVisible(appId, function (vis) {
           asking = false;
           var ms = Date.now() - t0;
-          if (vis === true) seenVisible = true;
-          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : (vis ? 'sichtbar' : 'nicht sichtbar') + ' (Antwort ' + ms + ' ms)' + (seenVisible ? '' : ' – noch nie sichtbar gemeldet');
-          if (vis === false && seenVisible && watchTimer) {
+          if (vis === true) { seenVisible = true; if (falseSince) flickers++; falseRun = 0; falseSince = 0; }
+          if (vis === false && seenVisible) { falseRun++; if (!falseSince) falseSince = t0; }
+          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : (vis ? 'sichtbar' : 'nicht sichtbar') + ' (Antwort ' + ms + ' ms)' + (seenVisible ? '' : ' – noch nie sichtbar gemeldet') + ' · Ausreißer: ' + flickers;
+          // erst reagieren, wenn der TV mehrmals hintereinander über mind. 0,6 s 'nicht sichtbar' meldet
+          // (der S95F meldet zwischendurch einzelne falsche 'nicht sichtbar')
+          if (vis === false && seenVisible && watchTimer && falseRun >= 3 && Date.now() - falseSince >= 600) {
             stopWatch();
             store('gh.note.visApi', state.visApi);
-            note('returnInfo', 'Home in ' + name + ' erkannt, Abfrage ' + ms + ' ms');
+            note('returnInfo', 'Home in ' + name + ' erkannt nach ' + (Date.now() - falseSince) + ' ms, Abfrage ' + ms + ' ms, Ausreißer ' + flickers);
             comeBack('Home in ' + name);
           }
         });
@@ -501,7 +504,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.1.3 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.1.4 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
