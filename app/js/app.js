@@ -445,7 +445,7 @@
         if (fresh.length) { state.homeInfo = 'andere App geöffnet (' + fresh[0] + ') → warte, bis sie zu ist'; watchReturn(fresh[0], fresh[0]); return; }
         comeBack('Home erkannt (keine neue App)');
       });
-    }, 1200);
+    }, 300);
   }
 
   // ---------- Home über App-Ereignisse (Tizen: addAppStatusChangeListener) ----------
@@ -508,19 +508,6 @@
         prevOrder = order;
         prevIds = ids;
       }); }
-      // Sichtbarkeit über den TV-Dienst (Port 8001): klappt nicht bei jeder App (Joyn: nie 'sichtbar'),
-      // bei Twitch hat es in 1.1.2 funktioniert. Auslösen erst nach einmal 'sichtbar' und 2x hintereinander 'nicht sichtbar'.
-      if (state.homeReturn && !asking && Date.now() - lastAsk > 200) {
-        asking = true; lastAsk = Date.now();
-        P.appVisible(appId, function (vis) {
-          asking = false;
-          if (vis !== lastVis) { logEvent('8001: ' + name + ' ' + (vis === null ? 'keine Antwort' : vis ? 'sichtbar' : 'nicht sichtbar')); lastVis = vis; }
-          if (vis === true) { seenVisible = true; falseRun = 0; return; }
-          if (vis === false && seenVisible && ++falseRun >= 2 && watchTimer && document.hidden) {
-            stopWatch(); note('returnInfo', 'Home in ' + name + ' (8001)'); comeBack('Home in ' + name + ' (8001)');
-          }
-        });
-      }
       if (Date.now() - lastRunCheck > 500) { lastRunCheck = Date.now(); P.isRunning(appId, function (running) {
         if (running !== lastRunning) { lastRunning = running; logEvent(name + (running ? ' läuft' : ' läuft NICHT mehr')); }
         if (running) { seen = true; return; }
@@ -546,7 +533,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.3.0 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.3.1 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
