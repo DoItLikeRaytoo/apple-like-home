@@ -445,6 +445,31 @@
     }, 1200);
   }
 
+  // ---------- Home über App-Ereignisse (Tizen: addAppStatusChangeListener) ----------
+  // Der TV meldet, wenn eine App inaktiv wird. Wird die beobachtete App inaktiv und kommt danach keine andere
+  // (Nicht-Samsung-Start-)App nach vorne, wurde Home gedrückt -> sofort zurück.
+  var events = [], lastActive = { id: '', at: 0 }, inactiveTimer = null;
+  function logEvent(t) { events.unshift(new Date().toLocaleTimeString() + ' ' + t); if (events.length > 10) events.pop(); store('gh.note.events', events.join(' | ')); }
+  state.statusApi = P.watchAppStatus(function (appId, isActive) {
+    logEvent((isActive ? '▲ ' : '▼ ') + appId);
+    var self = P.selfId();
+    if (isActive) { lastActive = { id: appId, at: Date.now() }; return; }
+    if (!state.homeReturn || !watchedApp || appId !== watchedApp || appId === self) return;
+    var t0 = Date.now();
+    clearTimeout(inactiveTimer);
+    inactiveTimer = setTimeout(function () {
+      if (!document.hidden || !watchTimer) return;
+      // ist inzwischen eine echte andere App vorne? (nicht Samsungs Startseite, nicht Apple Like)
+      if (lastActive.at >= t0 && lastActive.id !== self && lastActive.id !== appId && !HOME_LIKE.test(lastActive.id)) {
+        state.homeInfo = 'App-Wechsel zu ' + lastActive.id; watchReturn(lastActive.id, lastActive.id); return;
+      }
+      stopWatch();
+      note('returnInfo', 'Home in ' + watchedName + ' (Ereignis, ' + (Date.now() - t0) + ' ms)');
+      comeBack('Home in ' + watchedName);
+    }, 250);
+  });
+  var watchedApp = '', watchedName = '';
+
   // ---------- Rückkehr nach Apple Like ----------
   // Apple Like läuft im Hintergrund weiter und prüft alle 0,3 s, ob die gestartete App noch läuft.
   // Wird sie beendet, holt sich Apple Like wieder nach vorne. Drückst du in der App Home, läuft sie weiter -> nichts passiert.
@@ -453,7 +478,8 @@
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
-    var started = Date.now(), seen = false, asking = false, seenVisible = false, lastAsk = 0, lastRunCheck = 0, falseRun = 0, falseSince = 0, flickers = 0;
+    var started = Date.now(), seen = false, lastRunCheck = 0;
+    watchedApp = appId; watchedName = name;
     state.returnInfo = 'beobachte ' + name;
     watchTimer = setInterval(function () {
       var age = Date.now() - started;
@@ -463,28 +489,7 @@
         if (running) { seen = true; return; }
         if (seen || age > 20000) { stopWatch(); state.returnInfo = name + ' wurde beendet → zurück zu Apple Like'; P.bringSelfToFront(); }
       }); }
-      // Home in der geöffneten App: die App läuft weiter, ist aber nicht mehr sichtbar.
-      // Dauerabfrage: neue Frage, sobald die alte beantwortet ist (frühestens alle 150 ms).
-      if (state.homeReturn && age > 1500 && !asking && Date.now() - lastAsk > 150) {
-        asking = true; lastAsk = Date.now();
-        var t0 = lastAsk;
-        P.appVisible(appId, function (vis) {
-          asking = false;
-          var ms = Date.now() - t0;
-          if (vis === true) { seenVisible = true; if (falseSince) flickers++; falseRun = 0; falseSince = 0; }
-          if (vis === false && seenVisible) { falseRun++; if (!falseSince) falseSince = t0; }
-          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : (vis ? 'sichtbar' : 'nicht sichtbar') + ' (Antwort ' + ms + ' ms)' + (seenVisible ? '' : ' – noch nie sichtbar gemeldet') + ' · Ausreißer: ' + flickers;
-          // erst reagieren, wenn der TV mehrmals hintereinander über mind. 0,6 s 'nicht sichtbar' meldet
-          // (der S95F meldet zwischendurch einzelne falsche 'nicht sichtbar')
-          if (vis === false && seenVisible && watchTimer && falseRun >= 3 && Date.now() - falseSince >= 600) {
-            stopWatch();
-            store('gh.note.visApi', state.visApi);
-            note('returnInfo', 'Home in ' + name + ' erkannt nach ' + (Date.now() - falseSince) + ' ms, Abfrage ' + ms + ' ms, Ausreißer ' + flickers);
-            comeBack('Home in ' + name);
-          }
-        });
-      }
-    }, 100);
+    }, 300);
   }
 
   // ---------- Uhr ----------
@@ -504,7 +509,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.1.4 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.2.0 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
@@ -517,7 +522,8 @@
       + '<tr><td class="dim">Home → Apple Like</td><td>' + (state.homeReturn ? '<span class="ok">EIN</span>' : '<span class="bad">AUS</span>') + ' (Gelb schaltet) · ' + esc(state.homeInfo) + '</td></tr>'
       + '<tr><td class="dim">Seite</td><td>' + esc(state.bootInfo || '—') + '</td></tr>'
       + '<tr><td class="dim">Neue Apps beim Verdecken</td><td class="mono">' + esc(state.newApps) + '</td></tr>'
-      + '<tr><td class="dim">Sichtbarkeit (8001)</td><td>' + esc(state.visApi) + '</td></tr>'
+      + '<tr><td class="dim">App-Ereignisse</td><td>' + esc(state.statusApi || '—') + '</td></tr>'
+      + '<tr><td class="dim">Letzte Ereignisse</td><td class="mono">' + esc(events.length ? events.join('  |  ') : (store('gh.note.events') ? store('gh.note.events') + ' (gespeichert)' : '—')) + '</td></tr>'
       + '<tr><td class="dim">Rückkehr</td><td>' + esc(state.returnInfo || '—') + '</td></tr>'
       + '<tr><td class="dim">Letzter Start</td><td class="mono">' + esc(state.lastLaunch) + '</td></tr>'
       + '<tr><td class="dim">App-Liste</td><td>' + (state.listError ? '<span class="bad">' + esc(state.listError) + '</span>' : state.installed.length + ' Einträge') + '</td></tr>'
@@ -637,7 +643,7 @@
   state.keys = P.registerKeys();
   state.homeReturn = store('gh.homeReturn') !== 'off';
   lastAutoReturn = parseInt(store('gh.returnAt'), 10) || 0;
-  ['homeInfo', 'returnInfo', 'lastLaunch', 'visApi'].forEach(function (k) { var v = store('gh.note.' + k); if (v) state[k] = v + ' (gespeichert)'; });
+  ['homeInfo', 'returnInfo', 'lastLaunch'].forEach(function (k) { var v = store('gh.note.' + k); if (v) state[k] = v + ' (gespeichert)'; });
   state.bootInfo = 'Seite geladen ' + new Date().toLocaleTimeString() + (store('gh.returnAt') && Date.now() - parseInt(store('gh.returnAt'), 10) < 30000 ? ' – direkt nach einer Rückkehr NEU geladen' : '');
   setTimeout(snapshotRunning, 2000);
   fit();

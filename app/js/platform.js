@@ -221,9 +221,15 @@ var GH_PLATFORM = (function () {
     try { window.tizen.application.getAppsContext(function (ctx) { cb(ctx.map(function (c) { return c.appId; })); }, function () { cb(null); }); }
     catch (e) { cb(null); }
   }
+  // Ereignis, wenn eine App aktiv (vorne) oder inaktiv wird. cb(appId, isActive). Rückgabe: Text für die Diagnose
+  function watchAppStatus(cb) {
+    if (!hasTizen || typeof window.tizen.application.addAppStatusChangeListener !== 'function') return 'nicht vorhanden';
+    try { window.tizen.application.addAppStatusChangeListener(function (appId, isActive) { cb(appId, isActive); }); return 'aktiv'; }
+    catch (e) { return 'Fehler: ' + (e && (e.name + ' ' + e.message)); }
+  }
   function selfId() { try { return window.tizen.application.getCurrentApplication().appInfo.id; } catch (e) { return ''; } }
 
   return { hasTizen: hasTizen, KEYS: KEYS, registerKeys: registerKeys, listApps: listApps, launch: launch, now: now, info: info, iconUrl: iconUrl, canWatch: canWatch, isRunning: isRunning, bringSelfToFront: bringSelfToFront,
     network: network, sources: sources, canShowSource: canShowSource, showSource: showSource, hideSource: hideSource,
-    switchToHdmi: switchToHdmi, appVisible: appVisible, runningApps: runningApps, selfId: selfId, VIEWER: VIEWER };
+    switchToHdmi: switchToHdmi, appVisible: appVisible, runningApps: runningApps, selfId: selfId, watchAppStatus: watchAppStatus, VIEWER: VIEWER };
 })();
