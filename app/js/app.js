@@ -412,6 +412,66 @@
     });
   }
 
+  // ---------- Hintergrund-Takt ----------
+  // FEHLER (gefunden im Protokoll 1.4.1: "Pause 1000 ms" jede Sekunde): Timer einer verdeckten Seite bremst der TV
+  // auf 1x pro Sekunde; Chromium bremst nach ~5 min sogar auf 1x pro Minute. Ein Worker-Takt wird nicht gebremst.
+  var ticker = (function () {
+    var TICK = 200;
+    var SRC = 'var id=null;function start(ms){clearInterval(id);id=setInterval(function(){postMessage(1)},ms>0?ms:200)}'
+      + 'onmessage=function(e){if(e.data==="stop"){clearInterval(id);id=null}else start(+e.data)};start(200);';
+    var subs = [], worker = null, mode = 'startet …', last = 0, gaps = [], backupTicks = 0, backupId = null;
+    function fire(fromWorker) {
+      var n = Date.now();
+      if (!fromWorker) backupTicks++;
+      if (last && subs.length) { gaps.push(n - last); if (gaps.length > 40) gaps.shift(); }
+      last = n;
+      subs.slice().forEach(function (f) { try { f(); } catch (e) { /* weiter */ } });
+    }
+    function post(m) { try { if (worker) worker.postMessage(m); } catch (e) { /* egal */ } }
+    // Worker starten und prüfen, ob er wirklich tickt; sonst nächste Variante
+    function tryWorker(makeUrl, label, next) {
+      var w = null, ok = false, failed = false;
+      function fail() { if (ok || failed) return; failed = true; try { if (w) w.terminate(); } catch (e) { /* egal */ } next(); }
+      try { w = new Worker(makeUrl()); } catch (e) { fail(); return; }
+      w.onmessage = function () {
+        if (failed) return;
+        if (!ok) { ok = true; worker = w; mode = label; if (!subs.length) post('stop'); }
+        if (worker === w && subs.length) fire(true);
+      };
+      w.onerror = fail;
+      setTimeout(fail, 2000);
+    }
+    tryWorker(function () { return 'js/tick.js'; }, 'Worker', function () {
+      tryWorker(function () { return URL.createObjectURL(new Blob([SRC], { type: 'text/javascript' })); }, 'Worker (Blob)', function () {
+        mode = 'nur Timer – kein Worker möglich (wird gebremst)';
+      });
+    });
+    return {
+      on: function (f) {
+        subs.push(f);
+        if (subs.length === 1) {
+          last = Date.now(); post(TICK);
+          // Ersatz: tickt der Worker nicht (Fehler, vom TV angehalten), springt dieser Timer ein – nie schlechter als vorher
+          backupId = setInterval(function () { if (Date.now() - last > 2 * TICK) fire(false); }, TICK);
+        }
+        return function () {
+          var had = subs.length;
+          subs = subs.filter(function (x) { return x !== f; });
+          if (had && !subs.length) { post('stop'); clearInterval(backupId); backupId = null; }
+        };
+      },
+      info: function () {
+        var t = mode;
+        if (gaps.length) {
+          var avg = Math.round(gaps.reduce(function (x, y) { return x + y; }, 0) / gaps.length);
+          t += ' · Ø ' + avg + ' ms, max ' + Math.max.apply(null, gaps) + ' ms';
+        }
+        if (backupTicks) t += ' · Ersatz-Timer ' + backupTicks + '×';
+        return t;
+      }
+    };
+  })();
+
   // ---------- Home-Taste: zurück zu Apple Like ----------
   // Samsung gibt die Home-Taste an keine App weiter. Apple Like läuft deshalb im Hintergrund weiter und holt sich
   // nach vorne, sobald es ohne eigenes Zutun verdeckt wird und keine neue App aufgegangen ist (= Home gedrückt).
@@ -427,7 +487,7 @@
     lastAutoReturn = Date.now();
     ownLaunchAt = 0;
     store('gh.returnAt', String(lastAutoReturn));
-    note('homeInfo', why + ' → zurück (' + new Date().toLocaleTimeString() + ')');
+    note('homeInfo', why + ' → zurück (' + stamp() + ')');
     logEvent('zurückholen: ' + why);
     P.bringSelfToFront();
   }
@@ -450,14 +510,16 @@
       });
     }
     check(false);
-    setTimeout(function () { check(true); }, 300);
+    var off = ticker.on(function () { if (Date.now() - t0 >= 300) { off(); check(true); } });
+    setTimeout(function () { off(); check(true); }, 1200);   // Rückfall, falls kein Takt kommt
   }
 
   // ---------- Home über App-Ereignisse (Tizen: addAppStatusChangeListener) ----------
   // Der TV meldet, wenn eine App inaktiv wird. Wird die beobachtete App inaktiv und kommt danach keine andere
   // (Nicht-Samsung-Start-)App nach vorne, wurde Home gedrückt -> sofort zurück.
   var events = [], lastActive = { id: '', at: 0 }, inactiveTimer = null;
-  function logEvent(t) { events.unshift(new Date().toLocaleTimeString() + ' ' + t); if (events.length > 30) events.pop(); store('gh.note.events', events.join(' | ')); }
+  function stamp() { var d = new Date(); function z(n) { return (n < 10 ? '0' : '') + n; } return z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + ',' + Math.floor(d.getMilliseconds() / 100); }
+  function logEvent(t) { events.unshift(stamp() + ' ' + t); if (events.length > 30) events.pop(); store('gh.note.events', events.join(' | ')); }
   state.statusApi = P.watchAppStatus(function (appId, isActive, via) {
     logEvent((isActive ? '▲ ' : '▼ ') + appId + ' (' + via + ')');
     var self = P.selfId();
@@ -479,60 +541,60 @@
   var watchedApp = '', watchedName = '';
 
   // ---------- Rückkehr nach Apple Like ----------
-  // Apple Like läuft im Hintergrund weiter und prüft alle 0,3 s, ob die gestartete App noch läuft.
-  // Wird sie beendet, holt sich Apple Like wieder nach vorne. Drückst du in der App Home, läuft sie weiter -> nichts passiert.
-  var watchTimer = null;
-  function stopWatch() { clearInterval(watchTimer); watchTimer = null; }
+  // Apple Like läuft im Hintergrund weiter und prüft über den Worker-Takt alle 0,2 s die laufenden Apps:
+  // wird die gestartete App beendet oder startet der TV seinen Startseiten-Dienst (= Home gedrückt), holt sich Apple Like nach vorne.
+  var watchTimer = null;   // hält die Abmelde-Funktion vom Takt (wahr = es wird beobachtet)
+  function stopWatch() { if (watchTimer) watchTimer(); watchTimer = null; }
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
-    var lastTickAt = 0, lastFocus, lastSrc, lastSrcCheck = 0;
-    var started = Date.now(), seen = false, lastRunCheck = 0, lastBeat = 0, lastRunning = null, lastListCheck = 0, prevIds = null, prevOrder = null, asking = false, lastAsk = 0, lastVis = undefined, seenVisible = false, falseRun = 0;
-    logEvent('beobachte ' + name + ' · Einzel-Meldung: ' + P.watchOneApp(appId));
+    var started = Date.now(), seen = false, lastBeat = 0, lastRunning = null, prevIds = null, prevOrder = null, listBusy = false;
+    var lastTickAt = 0, lastFocus, bornAt = {}, lastSampleAt = 0;
+    logEvent('beobachte ' + name + ' · Einzel-Meldung: ' + P.watchOneApp(appId) + ' · Takt: ' + ticker.info());
     watchedApp = appId; watchedName = name;
     state.returnInfo = 'beobachte ' + name;
-    watchTimer = setInterval(function () {
-      var age = Date.now() - started;
+    watchTimer = ticker.on(function () {
+      var nowT = Date.now(), age = nowT - started;
       if (!document.hidden && age > 5000) { stopWatch(); state.returnInfo = 'beendet (Apple Like wieder sichtbar)'; return; }
       if (age > 12 * 3600 * 1000) { stopWatch(); return; }
-      if (document.hidden && Date.now() - lastBeat > 10000) { lastBeat = Date.now(); logEvent('läuft im Hintergrund, ' + Math.round(age / 1000) + ' s'); }
-      // --- Spürhund: alles mitschreiben, was sich beim Home-Drücken ändern könnte ---
-      var nowT = Date.now();
-      if (lastTickAt && nowT - lastTickAt > 700) logEvent('Pause ' + (nowT - lastTickAt) + ' ms');   // TV bremst Apple Like?
+      if (document.hidden && nowT - lastBeat > 15000) { lastBeat = nowT; logEvent('läuft im Hintergrund, ' + Math.round(age / 1000) + ' s · Takt ' + ticker.info()); }
+      if (lastTickAt && nowT - lastTickAt > 3000) logEvent('Stillstand ' + (nowT - lastTickAt) + ' ms');
       lastTickAt = nowT;
       var foc = document.hasFocus ? document.hasFocus() : null;
       if (foc !== lastFocus) { if (lastFocus !== undefined) logEvent('Fokus ' + foc); lastFocus = foc; }
-      if (window.tizen && window.tizen.tvwindow && nowT - lastSrcCheck > 400) {
-        lastSrcCheck = nowT;
-        try { window.tizen.tvwindow.getSource(function (src) {
-          var t = src ? src.type + (src.number || '') : '—';
-          if (t !== lastSrc) { if (lastSrc !== undefined) logEvent('Bildquelle ' + t); lastSrc = t; }
-        }, function () {}, 'MAIN'); } catch (e) { /* egal */ }
-      }
-      if (Date.now() - lastListCheck > 350) { lastListCheck = Date.now(); P.runningApps(function (ids) {
+      if (listBusy) return;
+      listBusy = true;
+      P.runningApps(function (ids) {
+        listBusy = false;
         if (!ids || !watchTimer) return;
+        var t = Date.now();
         if (prevIds) {
           var added = ids.filter(function (x) { return prevIds.indexOf(x) < 0; });
           var gone = prevIds.filter(function (x) { return ids.indexOf(x) < 0; });
-          added.forEach(function (x) { logEvent('+ ' + x); });
-          gone.forEach(function (x) { logEvent('− ' + x); });
+          added.forEach(function (x) { bornAt[x] = t; logEvent('+ ' + x); });
+          gone.forEach(function (x) { logEvent('− ' + x + (bornAt[x] ? ' (lebte ' + (t - bornAt[x]) + ' ms)' : '')); delete bornAt[x]; });
           var homeApp = added.filter(function (x) { return HOME_LIKE.test(x) || HOME_SIGNAL.test(x); })[0];
+          // Der TV startet den Dienst erst ~8–10 s NACH dem Home-Drücken. Kommt er schon < 7 s nach dem Öffnen der App,
+          // kann das kein Home in dieser App sein (sondern z. B. ein Nachzügler vom Home in Apple Like) -> ignorieren.
+          // (erschienen ist er irgendwann seit der vorigen Abfrage -> deren Zeit zählt, sonst verfälscht ein langsamer Takt das)
+          if (homeApp && lastSampleAt - started < 7000) { logEvent(homeApp + ' schon ' + ((lastSampleAt - started) / 1000).toFixed(1) + ' s nach dem Öffnen → kein Home, ignoriert'); homeApp = null; }
           if (homeApp && document.hidden && state.homeReturn) {
             stopWatch(); note('returnInfo', 'Home in ' + name + ' (' + homeApp + ' erschien)'); comeBack('Home in ' + name); return;
           }
         } else logEvent('laufend: ' + ids.length + ' Apps');
-        var order = 'Anfang: ' + ids.slice(0, 2).join(', ') + ' · Ende: ' + ids.slice(-2).join(', ') + ' · Twitch-Platz ' + ids.indexOf(appId);
-        if (prevOrder && order !== prevOrder) logEvent('Reihenfolge → ' + order);
+        var order = 'Anfang: ' + ids.slice(0, 2).join(', ') + ' · Ende: ' + ids.slice(-2).join(', ') + ' · Platz ' + ids.indexOf(appId);
+        if (prevOrder && order !== prevOrder && ids.length === prevIds.length && ids.every(function (x) { return prevIds.indexOf(x) >= 0; })) logEvent('Reihenfolge → ' + order);
         else if (!prevOrder) logEvent(order);
         prevOrder = order;
         prevIds = ids;
-      }); }
-      if (Date.now() - lastRunCheck > 500) { lastRunCheck = Date.now(); P.isRunning(appId, function (running) {
+        lastSampleAt = t;
+        // läuft die geöffnete App noch? (aus derselben Liste, kein zweiter Aufruf)
+        var running = ids.indexOf(appId) >= 0;
         if (running !== lastRunning) { lastRunning = running; logEvent(name + (running ? ' läuft' : ' läuft NICHT mehr')); }
         if (running) { seen = true; return; }
-        if (seen || age > 20000) { stopWatch(); state.returnInfo = name + ' wurde beendet → zurück zu Apple Like'; P.bringSelfToFront(); }
-      }); }
-    }, 300);
+        if ((seen || age > 20000) && watchTimer) { stopWatch(); state.returnInfo = name + ' wurde beendet → zurück zu Apple Like'; P.bringSelfToFront(); }
+      });
+    });
   }
 
   // ---------- Uhr ----------
@@ -552,7 +614,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.4.1 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.5.0 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
@@ -565,6 +627,7 @@
       + '<tr><td class="dim">Home → Apple Like</td><td>' + (state.homeReturn ? '<span class="ok">EIN</span>' : '<span class="bad">AUS</span>') + ' (Gelb schaltet) · ' + esc(state.homeInfo) + '</td></tr>'
       + '<tr><td class="dim">Seite</td><td>' + esc(state.bootInfo || '—') + '</td></tr>'
       + '<tr><td class="dim">Neue Apps beim Verdecken</td><td class="mono">' + esc(state.newApps) + '</td></tr>'
+      + '<tr><td class="dim">Hintergrund-Takt</td><td>' + esc(ticker.info()) + '</td></tr>'
       + '<tr><td class="dim">App-Ereignisse</td><td>' + esc(state.statusApi || '—') + '</td></tr>'
       + '<tr><td class="dim">Protokoll (neueste oben)</td><td class="mono">' + (events.length ? events : (store('gh.note.events') || '—').split(' | ')).map(esc).join('<br>') + '</td></tr>'
       + '<tr><td class="dim">Rückkehr</td><td>' + esc(state.returnInfo || '—') + '</td></tr>'
@@ -704,5 +767,6 @@
     for (var i = 0; i < state.installed.length; i++) if (state.installed[i].id === id) return state.installed[i].name;
     return id;
   });
-  window.GH_DEBUG = { state: state, move: move, open: openFocused, diag: toggleDiag, home: toggleHome, menu: openMenu };
+  window.GH_DEBUG = { state: state, move: move, open: openFocused, diag: toggleDiag, home: toggleHome, menu: openMenu,
+    ticker: ticker, events: function () { return events.slice(); } };
 })();
