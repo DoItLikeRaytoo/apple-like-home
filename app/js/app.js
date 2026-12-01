@@ -481,6 +481,7 @@
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
+    var lastTickAt = 0, lastFocus, lastSrc, lastSrcCheck = 0;
     var started = Date.now(), seen = false, lastRunCheck = 0, lastBeat = 0, lastRunning = null, lastListCheck = 0, prevIds = null, prevOrder = null, asking = false, lastAsk = 0, lastVis = undefined, seenVisible = false, falseRun = 0;
     logEvent('beobachte ' + name);
     watchedApp = appId; watchedName = name;
@@ -490,6 +491,19 @@
       if (!document.hidden && age > 5000) { stopWatch(); state.returnInfo = 'beendet (Apple Like wieder sichtbar)'; return; }
       if (age > 12 * 3600 * 1000) { stopWatch(); return; }
       if (document.hidden && Date.now() - lastBeat > 10000) { lastBeat = Date.now(); logEvent('läuft im Hintergrund, ' + Math.round(age / 1000) + ' s'); }
+      // --- Spürhund: alles mitschreiben, was sich beim Home-Drücken ändern könnte ---
+      var nowT = Date.now();
+      if (lastTickAt && nowT - lastTickAt > 700) logEvent('Pause ' + (nowT - lastTickAt) + ' ms');   // TV bremst Apple Like?
+      lastTickAt = nowT;
+      var foc = document.hasFocus ? document.hasFocus() : null;
+      if (foc !== lastFocus) { if (lastFocus !== undefined) logEvent('Fokus ' + foc); lastFocus = foc; }
+      if (window.tizen && window.tizen.tvwindow && nowT - lastSrcCheck > 400) {
+        lastSrcCheck = nowT;
+        try { window.tizen.tvwindow.getSource(function (src) {
+          var t = src ? src.type + (src.number || '') : '—';
+          if (t !== lastSrc) { if (lastSrc !== undefined) logEvent('Bildquelle ' + t); lastSrc = t; }
+        }, function () {}, 'MAIN'); } catch (e) { /* egal */ }
+      }
       if (Date.now() - lastListCheck > 350) { lastListCheck = Date.now(); P.runningApps(function (ids) {
         if (!ids || !watchTimer) return;
         if (prevIds) {
@@ -502,7 +516,7 @@
             stopWatch(); note('returnInfo', 'Home in ' + name + ' (' + homeApp + ' erschien)'); comeBack('Home in ' + name); return;
           }
         } else logEvent('laufend: ' + ids.length + ' Apps');
-        var order = 'Anfang: ' + ids.slice(0, 2).join(', ') + ' · Ende: ' + ids.slice(-2).join(', ');
+        var order = 'Anfang: ' + ids.slice(0, 2).join(', ') + ' · Ende: ' + ids.slice(-2).join(', ') + ' · Twitch-Platz ' + ids.indexOf(appId);
         if (prevOrder && order !== prevOrder) logEvent('Reihenfolge → ' + order);
         else if (!prevOrder) logEvent(order);
         prevOrder = order;
@@ -533,7 +547,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.3.1 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.4.0 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
