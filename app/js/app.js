@@ -425,6 +425,7 @@
   function note(key, text) { state[key] = text; store('gh.note.' + key, text); }
   function comeBack(why) {
     lastAutoReturn = Date.now();
+    ownLaunchAt = 0;
     store('gh.returnAt', String(lastAutoReturn));
     note('homeInfo', why + ' → zurück (' + new Date().toLocaleTimeString() + ')');
     logEvent('zurückholen: ' + why);
@@ -435,17 +436,21 @@
     var now = Date.now();
     if (now - ownLaunchAt < 15000 || watchTimer) return;           // wir haben selbst etwas geöffnet
     if (now - lastAutoReturn < 4000) { state.homeInfo = 'Home doppelt → Samsung-Startseite bleibt'; return; }
-    var before = runningBefore;
-    setTimeout(function () {
-      if (!document.hidden) return;
+    var before = runningBefore, decided = false, t0 = now;
+    function check(final) {
+      if (decided) return;
+      if (!document.hidden) { decided = true; return; }
       P.runningApps(function (ids) {
+        if (decided) return;
         var self = P.selfId();
-        var fresh = (ids || []).filter(function (id) { return id !== self && (!before || before.indexOf(id) < 0) && !HOME_LIKE.test(id); });
+        var fresh = (ids || []).filter(function (id) { return id !== self && (!before || before.indexOf(id) < 0) && !HOME_LIKE.test(id) && !HOME_SIGNAL.test(id) && !/volume|toast|notification|ime|keyboard/i.test(id); });
         state.newApps = fresh.length ? fresh.join(', ') : 'keine';
-        if (fresh.length) { state.homeInfo = 'andere App geöffnet (' + fresh[0] + ') → warte, bis sie zu ist'; watchReturn(fresh[0], fresh[0]); return; }
-        comeBack('Home erkannt (keine neue App)');
+        if (fresh.length) { decided = true; state.homeInfo = 'andere App geöffnet (' + fresh[0] + ') → warte, bis sie zu ist'; logEvent('andere App: ' + fresh[0]); watchReturn(fresh[0], fresh[0]); return; }
+        if (final) { decided = true; logEvent('Home in Apple Like (' + (Date.now() - t0) + ' ms)'); comeBack('Home erkannt (keine neue App)'); }
       });
-    }, 300);
+    }
+    check(false);
+    setTimeout(function () { check(true); }, 300);
   }
 
   // ---------- Home über App-Ereignisse (Tizen: addAppStatusChangeListener) ----------
@@ -453,8 +458,8 @@
   // (Nicht-Samsung-Start-)App nach vorne, wurde Home gedrückt -> sofort zurück.
   var events = [], lastActive = { id: '', at: 0 }, inactiveTimer = null;
   function logEvent(t) { events.unshift(new Date().toLocaleTimeString() + ' ' + t); if (events.length > 30) events.pop(); store('gh.note.events', events.join(' | ')); }
-  state.statusApi = P.watchAppStatus(function (appId, isActive) {
-    logEvent((isActive ? '▲ ' : '▼ ') + appId);
+  state.statusApi = P.watchAppStatus(function (appId, isActive, via) {
+    logEvent((isActive ? '▲ ' : '▼ ') + appId + ' (' + via + ')');
     var self = P.selfId();
     if (isActive) { lastActive = { id: appId, at: Date.now() }; return; }
     if (!state.homeReturn || !watchedApp || appId !== watchedApp || appId === self) return;
@@ -483,7 +488,7 @@
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
     var lastTickAt = 0, lastFocus, lastSrc, lastSrcCheck = 0;
     var started = Date.now(), seen = false, lastRunCheck = 0, lastBeat = 0, lastRunning = null, lastListCheck = 0, prevIds = null, prevOrder = null, asking = false, lastAsk = 0, lastVis = undefined, seenVisible = false, falseRun = 0;
-    logEvent('beobachte ' + name);
+    logEvent('beobachte ' + name + ' · Einzel-Meldung: ' + P.watchOneApp(appId));
     watchedApp = appId; watchedName = name;
     state.returnInfo = 'beobachte ' + name;
     watchTimer = setInterval(function () {
@@ -547,7 +552,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.4.0 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.4.1 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
@@ -638,7 +643,10 @@
 
   document.addEventListener('visibilitychange', function () {
     logEvent(document.hidden ? 'Apple Like verdeckt' : 'Apple Like sichtbar');
-    if (!document.hidden) { tickClock(); scanApps(); scanNet(); setTimeout(snapshotRunning, 1500); }
+    if (!document.hidden) {
+      if (Date.now() - ownLaunchAt > 1500) { if (watchTimer) { stopWatch(); state.returnInfo = 'beendet (Apple Like wieder sichtbar)'; } ownLaunchAt = 0; }
+      tickClock(); scanApps(); scanNet(); setTimeout(snapshotRunning, 300);
+    }
     else onHidden();
   });
   setInterval(function () { if (!document.hidden) snapshotRunning(); }, 15000);

@@ -58,25 +58,17 @@ var GH_HOMETEST = (function () {
       add('läuft', set.length + ' Apps: ' + set.map(label).join(', '));
     });
 
-    // Status-Meldungen "aktiv/inaktiv" (gibt es erst ab Tizen 5.5 und nicht auf jedem Gerät)
-    try {
-      if (typeof window.tizen.application.addAppStatusChangeListener === 'function') {
-        window.tizen.application.addAppStatusChangeListener(function (appId, status) {
-          add('status', label(appId) + ' → ' + status);
-        });
-        add('info', 'Status-Meldungen (aktiv/inaktiv): verfügbar');
-      } else {
-        add('info', 'Status-Meldungen (aktiv/inaktiv): gibt es auf diesem Gerät nicht');
-      }
-    } catch (e) {
-      add('info', 'Status-Meldungen: gesperrt (' + (e.name || '') + ' ' + (e.message || '') + ')');
-    }
+    // Status-Meldungen "aktiv/inaktiv": über die gemeinsame Anmeldung in platform.js (nicht doppelt anmelden)
+    var info = GH_PLATFORM.watchAppStatus(function (appId, isActive, via) {
+      add('status', label(appId) + ' → ' + (isActive ? 'aktiv' : 'inaktiv') + ' (' + via + ')');
+    });
+    add('info', 'Status-Meldungen: ' + info);
 
     document.addEventListener('visibilitychange', function () {
       add('sichtbar', document.hidden ? 'Apple Like ist VERDECKT' : 'Apple Like ist wieder SICHTBAR');
-      setPolling(document.hidden ? 250 : 2000);
+      setPolling(document.hidden ? 1000 : 3000);
     });
-    setPolling(2000);
+    setPolling(3000);
   }
 
   function clear() { log = []; lastSet = null; save(); add('info', 'Aufzeichnung gelöscht'); }

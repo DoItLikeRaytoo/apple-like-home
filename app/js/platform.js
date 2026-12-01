@@ -221,15 +221,36 @@ var GH_PLATFORM = (function () {
     try { window.tizen.application.getAppsContext(function (ctx) { cb(ctx.map(function (c) { return c.appId; })); }, function () { cb(null); }); }
     catch (e) { cb(null); }
   }
-  // Ereignis, wenn eine App aktiv (vorne) oder inaktiv wird. cb(appId, isActive). Rückgabe: Text für die Diagnose
-  function watchAppStatus(cb) {
+  // Ereignis, wenn eine App aktiv (vorne) oder inaktiv wird. Es gibt nur EINE Anmeldung beim TV;
+  // alle Interessenten (Apple Like, Home-Test) hängen sich hier an. Vorher meldeten sich app.js UND hometest.js
+  // getrennt an – nimmt der TV nur die letzte Anmeldung, kamen bei app.js nie Meldungen an.
+  var statusSubs = [], statusInfo = null, statusOne = {};
+  function dispatchStatus(appId, isActive, via) {
+    statusSubs.forEach(function (f) { try { f(appId, isActive, via); } catch (e) { /* egal */ } });
+  }
+  function initStatus() {
+    if (statusInfo !== null) return statusInfo;
+    if (!hasTizen || typeof window.tizen.application.addAppStatusChangeListener !== 'function') { statusInfo = 'nicht vorhanden'; return statusInfo; }
+    try {
+      window.tizen.application.addAppStatusChangeListener(function (appId, isActive) { dispatchStatus(appId, isActive, 'alle'); });
+      statusInfo = 'angemeldet (alle Apps)';
+    } catch (e) { statusInfo = 'Fehler: ' + (e && (e.name + ' ' + e.message)); }
+    return statusInfo;
+  }
+  function watchAppStatus(cb) { statusSubs.push(cb); return initStatus(); }
+  // zusätzlich gezielt für eine App anmelden (manche Geräte melden nur so)
+  function watchOneApp(appId) {
     if (!hasTizen || typeof window.tizen.application.addAppStatusChangeListener !== 'function') return 'nicht vorhanden';
-    try { window.tizen.application.addAppStatusChangeListener(function (appId, isActive) { cb(appId, isActive); }); return 'aktiv'; }
-    catch (e) { return 'Fehler: ' + (e && (e.name + ' ' + e.message)); }
+    if (statusOne[appId]) return statusOne[appId];
+    try {
+      window.tizen.application.addAppStatusChangeListener(function (id, isActive) { dispatchStatus(id || appId, isActive, 'einzeln'); }, appId);
+      statusOne[appId] = 'angemeldet';
+    } catch (e) { statusOne[appId] = 'Fehler: ' + (e && e.name); }
+    return statusOne[appId];
   }
   function selfId() { try { return window.tizen.application.getCurrentApplication().appInfo.id; } catch (e) { return ''; } }
 
   return { hasTizen: hasTizen, KEYS: KEYS, registerKeys: registerKeys, listApps: listApps, launch: launch, now: now, info: info, iconUrl: iconUrl, canWatch: canWatch, isRunning: isRunning, bringSelfToFront: bringSelfToFront,
     network: network, sources: sources, canShowSource: canShowSource, showSource: showSource, hideSource: hideSource,
-    switchToHdmi: switchToHdmi, appVisible: appVisible, runningApps: runningApps, selfId: selfId, watchAppStatus: watchAppStatus, VIEWER: VIEWER };
+    switchToHdmi: switchToHdmi, appVisible: appVisible, runningApps: runningApps, selfId: selfId, watchAppStatus: watchAppStatus, watchOneApp: watchOneApp, VIEWER: VIEWER };
 })();
