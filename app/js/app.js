@@ -417,7 +417,7 @@
   // nach vorne, sobald es ohne eigenes Zutun verdeckt wird und keine neue App aufgegangen ist (= Home gedrückt).
   // Notausgang: Home innerhalb von 4 s nach der Rückkehr nochmal drücken -> Samsung-Startseite bleibt.
   // Gelbe Taste schaltet die Funktion ein/aus.
-  var HOME_LIKE = /home|launcher|eden|smarthub|menu|panel|volume|notification|toast|ime|keyboard/i;
+  var HOME_LIKE = /home|launcher|eden|smarthub/i;   // Lautstärke, Menüs, Tastatur usw. lösen NICHT aus
   var runningBefore = null;
   // Am S95F beobachtet: beim Home-Drücken startet kurz Samsungs Gaming-Hub-Dienst (Samsung-Startseite lädt ihre Reihen)
   var HOME_SIGNAL = /^com\.samsung\.tv\.ghservice$|^GHI3a0zMSx\./;
@@ -481,7 +481,7 @@
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
-    var started = Date.now(), seen = false, lastRunCheck = 0, lastBeat = 0, lastRunning = null, lastListCheck = 0, prevIds = null;
+    var started = Date.now(), seen = false, lastRunCheck = 0, lastBeat = 0, lastRunning = null, lastListCheck = 0, prevIds = null, prevOrder = null;
     logEvent('beobachte ' + name);
     watchedApp = appId; watchedName = name;
     state.returnInfo = 'beobachte ' + name;
@@ -502,6 +502,10 @@
             stopWatch(); note('returnInfo', 'Home in ' + name + ' (' + homeApp + ' erschien)'); comeBack('Home in ' + name); return;
           }
         } else logEvent('laufend: ' + ids.length + ' Apps');
+        var order = 'Anfang: ' + ids.slice(0, 2).join(', ') + ' · Ende: ' + ids.slice(-2).join(', ');
+        if (prevOrder && order !== prevOrder) logEvent('Reihenfolge → ' + order);
+        else if (!prevOrder) logEvent(order);
+        prevOrder = order;
         prevIds = ids;
       }); }
       if (Date.now() - lastRunCheck > 500) { lastRunCheck = Date.now(); P.isRunning(appId, function (running) {
@@ -529,7 +533,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.2.4 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.2.5 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
