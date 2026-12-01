@@ -425,6 +425,7 @@
     lastAutoReturn = Date.now();
     store('gh.returnAt', String(lastAutoReturn));
     note('homeInfo', why + ' → zurück (' + new Date().toLocaleTimeString() + ')');
+    logEvent('zurückholen: ' + why);
     P.bringSelfToFront();
   }
   function onHidden() {
@@ -449,7 +450,7 @@
   // Der TV meldet, wenn eine App inaktiv wird. Wird die beobachtete App inaktiv und kommt danach keine andere
   // (Nicht-Samsung-Start-)App nach vorne, wurde Home gedrückt -> sofort zurück.
   var events = [], lastActive = { id: '', at: 0 }, inactiveTimer = null;
-  function logEvent(t) { events.unshift(new Date().toLocaleTimeString() + ' ' + t); if (events.length > 10) events.pop(); store('gh.note.events', events.join(' | ')); }
+  function logEvent(t) { events.unshift(new Date().toLocaleTimeString() + ' ' + t); if (events.length > 18) events.pop(); store('gh.note.events', events.join(' | ')); }
   state.statusApi = P.watchAppStatus(function (appId, isActive) {
     logEvent((isActive ? '▲ ' : '▼ ') + appId);
     var self = P.selfId();
@@ -478,14 +479,17 @@
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
-    var started = Date.now(), seen = false, lastRunCheck = 0;
+    var started = Date.now(), seen = false, lastRunCheck = 0, lastBeat = 0, lastRunning = null;
+    logEvent('beobachte ' + name);
     watchedApp = appId; watchedName = name;
     state.returnInfo = 'beobachte ' + name;
     watchTimer = setInterval(function () {
       var age = Date.now() - started;
       if (!document.hidden && age > 5000) { stopWatch(); state.returnInfo = 'beendet (Apple Like wieder sichtbar)'; return; }
       if (age > 12 * 3600 * 1000) { stopWatch(); return; }
+      if (document.hidden && Date.now() - lastBeat > 3000) { lastBeat = Date.now(); logEvent('läuft im Hintergrund, ' + Math.round(age / 1000) + ' s'); }
       if (Date.now() - lastRunCheck > 500) { lastRunCheck = Date.now(); P.isRunning(appId, function (running) {
+        if (running !== lastRunning) { lastRunning = running; logEvent(name + (running ? ' läuft' : ' läuft NICHT mehr')); }
         if (running) { seen = true; return; }
         if (seen || age > 20000) { stopWatch(); state.returnInfo = name + ' wurde beendet → zurück zu Apple Like'; P.bringSelfToFront(); }
       }); }
@@ -509,7 +513,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.2.0 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.2.1 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
@@ -523,7 +527,7 @@
       + '<tr><td class="dim">Seite</td><td>' + esc(state.bootInfo || '—') + '</td></tr>'
       + '<tr><td class="dim">Neue Apps beim Verdecken</td><td class="mono">' + esc(state.newApps) + '</td></tr>'
       + '<tr><td class="dim">App-Ereignisse</td><td>' + esc(state.statusApi || '—') + '</td></tr>'
-      + '<tr><td class="dim">Letzte Ereignisse</td><td class="mono">' + esc(events.length ? events.join('  |  ') : (store('gh.note.events') ? store('gh.note.events') + ' (gespeichert)' : '—')) + '</td></tr>'
+      + '<tr><td class="dim">Protokoll (neueste oben)</td><td class="mono">' + (events.length ? events : (store('gh.note.events') || '—').split(' | ')).map(esc).join('<br>') + '</td></tr>'
       + '<tr><td class="dim">Rückkehr</td><td>' + esc(state.returnInfo || '—') + '</td></tr>'
       + '<tr><td class="dim">Letzter Start</td><td class="mono">' + esc(state.lastLaunch) + '</td></tr>'
       + '<tr><td class="dim">App-Liste</td><td>' + (state.listError ? '<span class="bad">' + esc(state.listError) + '</span>' : state.installed.length + ' Einträge') + '</td></tr>'
@@ -599,6 +603,7 @@
   } catch (err) { /* nicht verfügbar */ }
 
   document.addEventListener('visibilitychange', function () {
+    logEvent(document.hidden ? 'Apple Like verdeckt' : 'Apple Like sichtbar');
     if (!document.hidden) { tickClock(); scanApps(); scanNet(); setTimeout(snapshotRunning, 1500); }
     else onHidden();
   });
