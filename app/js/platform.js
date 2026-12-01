@@ -160,6 +160,64 @@ var GH_PLATFORM = (function () {
     try { window.tizen.tvwindow.hide(function () {}, function () {}, 'MAIN'); } catch (e) { /* egal */ }
   }
 
+  // ---------- Direkt auf einen HDMI-Eingang umschalten (wie die Source-Taste) ----------
+  // 1. Quelle des Hauptbilds setzen (tvwindow), 2. Samsungs TV-Viewer öffnen, damit der TV das Bild selbst zeigt
+  //    (dann gelten Spielmodus, VRR usw. wie gewohnt). Auf Tizen 9 schaltet der Viewer mit diesen Zusatzdaten
+  //    auf HDMI 1 (laut Erfahrungsbericht zu Tizen 9, Firmware 2220; am S95F noch zu prüfen).
+  //    Ergebnis: done(fehler, wieGemacht)
+  var VIEWER = 'org.tizen.tv-viewer';
+  function switchToHdmi(number, done) {
+    if (!hasTizen) { setTimeout(function () { done(null, 'Vorschau: würde auf HDMI ' + number + ' umschalten'); }, 200); return; }
+    var steps = [];
+    function launchViewer() {
+      try {
+        var D = window.tizen.ApplicationControlData, code = String(12 + number); // HDMI 1 = 13
+        var ctl = new window.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/default', null, null, null,
+          [new D('change_source', [code]), new D('sourceType', [code]), new D('mbrIndex', ['-2'])]);
+        window.tizen.application.launchAppControl(ctl, VIEWER, function () {
+          steps.push('Viewer mit HDMI-Daten'); done(null, steps.join(' · '));
+        }, function (err) {
+          steps.push('Viewer-Daten abgelehnt (' + (err && err.name) + ')');
+          plainViewer();
+        });
+      } catch (e) { steps.push('AppControl nicht möglich'); plainViewer(); }
+    }
+    function plainViewer() {
+      try {
+        window.tizen.application.launch(VIEWER, function () { steps.push('Viewer geöffnet'); done(null, steps.join(' · ')); },
+          function (err) { steps.push('Viewer fehlt (' + (err && err.name) + ')'); done(steps.join(' · ')); });
+      } catch (e) { steps.push('Viewer nicht startbar'); done(steps.join(' · ')); }
+    }
+    sources(function (err, list) {
+      var s = (list || []).filter(function (x) { return x.type === 'HDMI' && x.number === number; })[0];
+      if (!s || !canShowSource()) { steps.push(s ? 'kein TV-Fenster' : 'HDMI ' + number + ' nicht gemeldet'); launchViewer(); return; }
+      try {
+        window.tizen.tvwindow.setSource(s.src, function () { steps.push('Quelle gesetzt'); launchViewer(); },
+          function (e2) { steps.push('Quelle nicht gesetzt (' + (e2 && e2.name) + ')'); launchViewer(); }, 'MAIN');
+      } catch (e) { steps.push('setSource Fehler'); launchViewer(); }
+    });
+  }
+
+  // ---------- Ist eine App gerade sichtbar? (lokaler Dienst des Fernsehers, Port 8001) ----------
+  // cb(true | false | null) – null, wenn der TV die Frage nicht beantwortet
+  function appVisible(appId, cb) {
+    if (!hasTizen || !window.fetch) { cb(null); return; }
+    var finished = false, t = setTimeout(function () { if (!finished) { finished = true; cb(null); } }, 1500);
+    fetch('http://127.0.0.1:8001/api/v2/applications/' + encodeURIComponent(appId), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { if (finished) return; finished = true; clearTimeout(t); cb(j && typeof j.visible === 'boolean' ? j.visible : null); })
+      .catch(function () { if (finished) return; finished = true; clearTimeout(t); cb(null); });
+  }
+
+  // Liste der laufenden Apps (IDs)
+  function runningApps(cb) {
+    if (!canWatch()) { cb(null); return; }
+    try { window.tizen.application.getAppsContext(function (ctx) { cb(ctx.map(function (c) { return c.appId; })); }, function () { cb(null); }); }
+    catch (e) { cb(null); }
+  }
+  function selfId() { try { return window.tizen.application.getCurrentApplication().appInfo.id; } catch (e) { return ''; } }
+
   return { hasTizen: hasTizen, KEYS: KEYS, registerKeys: registerKeys, listApps: listApps, launch: launch, now: now, info: info, iconUrl: iconUrl, canWatch: canWatch, isRunning: isRunning, bringSelfToFront: bringSelfToFront,
-    network: network, sources: sources, canShowSource: canShowSource, showSource: showSource, hideSource: hideSource };
+    network: network, sources: sources, canShowSource: canShowSource, showSource: showSource, hideSource: hideSource,
+    switchToHdmi: switchToHdmi, appVisible: appVisible, runningApps: runningApps, selfId: selfId, VIEWER: VIEWER };
 })();

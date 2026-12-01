@@ -1,4 +1,4 @@
-# Apple Like 1.0 – eigene Startseite für den Samsung S95F
+# Apple Like 1.1 – eigene Startseite für den Samsung S95F
 
 Normale Tizen-Web-App (HTML/CSS/JavaScript), kein Root, keine Systemänderung.
 Deinstallierbar wie jede andere App. Aussehen nach der Clean-Your-TV-Startseite (Apple TV 4K):
@@ -18,7 +18,7 @@ Dock-Leiste mit 4 Apps, Raster darunter, ein Glas-Rahmen, der von Kachel zu Kach
 ## Bedienung
 ◀ ▶ ▲ ▼ bewegen · ▲ aus dem Dock = obere Leiste (Eingänge, WLAN, Einstellungen) · OK öffnen
 Zurück: schließt Menü/Diagnose, verlässt einen Eingang, springt sonst ins Dock (Apple Like bleibt offen)
-Blau = Diagnose · Grün = Home-Test · Rot = Home-Test löschen
+Blau = Diagnose · Gelb = Home-Rückkehr ein/aus · Grün = Home-Test · Rot = Home-Test löschen
 
 ## Anpassen
 - Reihenfolge: Einträge in js/apps.js verschieben. Die ersten GH_DOCK (4) stehen im Dock.
@@ -33,6 +33,11 @@ index.html in Chrome öffnen (Pfeiltasten, Enter, Esc, D, H). Dort gibt es keine
 ## Bekannte Grenzen
 - Kann die Samsung-Startseite nicht ersetzen; die Home-Taste gehört dem System. Mit „Autorun Last App“ startet
   Apple Like nach dem Einschalten, wenn es zuletzt offen war.
-- Eingänge: HDMI/Live-TV werden über das TV-Fenster in Apple Like im Vollbild gezeigt (Zurück = Startseite).
-  Ob dabei Spielmodus/VRR/120 Hz wie beim normalen Umschalten greifen, ist am S95F noch nicht geprüft.
+- Xbox-Pille: schaltet direkt auf HDMI 1 (tvwindow.setSource + Samsungs TV-Viewer org.tizen.tv-viewer mit
+  change_source=13). So zeigt der TV das Bild selbst (Spielmodus usw.). Klappt das nicht, zeigt Apple Like HDMI 1
+  im Vollbild selbst (Zurück = Startseite). Anderer Eingang: XBOX_HDMI in js/app.js ändern.
+- Home-Taste: gehört dem System. Apple Like läuft im Hintergrund weiter und holt sich nach vorne, wenn es ohne
+  eigenes Zutun verdeckt wird (Home), bzw. wenn eine aus Apple Like geöffnete App nicht mehr sichtbar ist
+  (Abfrage über den lokalen TV-Dienst 127.0.0.1:8001). Samsungs Startseite blitzt dabei ca. 1–2 s auf.
+  Home innerhalb von 4 s nochmal drücken = Samsung-Startseite bleibt. Gelbe Taste schaltet die Funktion aus.
 - Einstellungen-Pille: sucht die Samsung-Einstellungen-App per Name; die Diagnose zeigt, ob sie gefunden wurde.
