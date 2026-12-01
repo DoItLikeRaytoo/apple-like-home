@@ -92,11 +92,17 @@ var GH_PLATFORM = (function () {
       }, function () { cb(true); });   // im Zweifel: läuft noch -> nichts tun
     } catch (e) { cb(true); }
   }
+  // Nach vorne holen, ohne die Seite neu zu laden (config.xml: app-control mit reload="disable")
   function bringSelfToFront() {
     try {
       var self = window.tizen.application.getCurrentApplication().appInfo.id;
-      window.tizen.application.launch(self, function () {}, function () {});
-    } catch (e) { /* nicht möglich */ }
+      var ctl = new window.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/default');
+      window.tizen.application.launchAppControl(ctl, self, function () {}, function () {
+        window.tizen.application.launch(self, function () {}, function () {});
+      });
+    } catch (e) {
+      try { window.tizen.application.launch(window.tizen.application.getCurrentApplication().appInfo.id); } catch (e2) { /* nicht möglich */ }
+    }
   }
 
   // ---------- Netzwerk (für die Wi-Fi-Pille) ----------

@@ -383,7 +383,7 @@
   function launchApp(id, name) {
     ownLaunchAt = Date.now();
     P.launch(id, function (err, note) {
-      state.lastLaunch = name + ' (' + id + '): ' + (err ? 'FEHLER ' + err : (note || 'ok'));
+      state.lastLaunch = name + ' (' + id + '): ' + (err ? 'FEHLER ' + err : (note || 'ok')); store('gh.note.lastLaunch', state.lastLaunch);
       if (!err) watchReturn(id, name);
       if (err) showToast('Start fehlgeschlagen: ' + err, 4500);
       else if (note) showToast(note, 2600);
@@ -396,7 +396,7 @@
     ownLaunchAt = Date.now();
     showToast('Xbox · HDMI ' + XBOX_HDMI, 1800);
     P.switchToHdmi(XBOX_HDMI, function (err, how) {
-      state.lastLaunch = 'Xbox (HDMI ' + XBOX_HDMI + '): ' + (err ? 'FEHLER ' + err : how);
+      state.lastLaunch = 'Xbox (HDMI ' + XBOX_HDMI + '): ' + (err ? 'FEHLER ' + err : how); store('gh.note.lastLaunch', state.lastLaunch);
       if (!err) { watchReturn(P.VIEWER, 'Xbox'); return; }
       // Notlösung: HDMI 1 im Vollbild in Apple Like zeigen (Zurück = Startseite)
       P.sources(function (e2, list) {
@@ -420,9 +420,11 @@
   var HOME_LIKE = /home|launcher|eden|smarthub|menu|panel|volume|notification|toast|ime|keyboard/i;
   var runningBefore = null;
   function snapshotRunning() { P.runningApps(function (ids) { if (ids) runningBefore = ids; }); }
+  function note(key, text) { state[key] = text; store('gh.note.' + key, text); }
   function comeBack(why) {
     lastAutoReturn = Date.now();
-    state.homeInfo = why + ' → zurück (' + new Date().toLocaleTimeString() + ')';
+    store('gh.returnAt', String(lastAutoReturn));
+    note('homeInfo', why + ' → zurück (' + new Date().toLocaleTimeString() + ')');
     P.bringSelfToFront();
   }
   function onHidden() {
@@ -451,7 +453,7 @@
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
-    var started = Date.now(), seen = false, tick = 0, hiddenCount = 0;
+    var started = Date.now(), seen = false, tick = 0, asking = false;
     state.returnInfo = 'beobachte ' + name;
     watchTimer = setInterval(function () {
       var age = Date.now() - started;
@@ -462,11 +464,16 @@
         if (seen || age > 20000) { stopWatch(); state.returnInfo = name + ' wurde beendet → zurück zu Apple Like'; P.bringSelfToFront(); }
       });
       // Home in der geöffneten App: die App läuft weiter, ist aber nicht mehr sichtbar
-      if (state.homeReturn && age > 4000 && (++tick % 4 === 0)) {
+      if (state.homeReturn && age > 1500 && !asking && (++tick % 2 === 0)) {
+        asking = true;
+        var t0 = Date.now();
         P.appVisible(appId, function (vis) {
-          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : 'funktioniert';
-          if (vis === false) { if (++hiddenCount >= 2) { stopWatch(); state.returnInfo = 'Home in ' + name; comeBack('Home in ' + name); } }
-          else hiddenCount = 0;
+          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : 'funktioniert (' + (Date.now() - t0) + ' ms)';
+          if (vis !== false) { asking = false; return; }
+          P.appVisible(appId, function (vis2) {          // sofort gegenprüfen
+            asking = false;
+            if (vis2 === false && watchTimer) { stopWatch(); note('returnInfo', 'Home in ' + name); comeBack('Home in ' + name); }
+          });
         });
       }
     }, 300);
@@ -489,7 +496,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.1.0 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.1.1 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
@@ -500,6 +507,7 @@
       + '<tr><td class="dim">Farbtasten</td><td>' + (state.keys.length ? esc(state.keys.join(', ')) : '<span class="dim">nicht registriert</span>') + '</td></tr>'
       + '<tr><td class="dim">Letzte Taste</td><td class="mono">' + esc(state.lastKey || '—') + '</td></tr>'
       + '<tr><td class="dim">Home → Apple Like</td><td>' + (state.homeReturn ? '<span class="ok">EIN</span>' : '<span class="bad">AUS</span>') + ' (Gelb schaltet) · ' + esc(state.homeInfo) + '</td></tr>'
+      + '<tr><td class="dim">Seite</td><td>' + esc(state.bootInfo || '—') + '</td></tr>'
       + '<tr><td class="dim">Neue Apps beim Verdecken</td><td class="mono">' + esc(state.newApps) + '</td></tr>'
       + '<tr><td class="dim">Sichtbarkeit (8001)</td><td>' + esc(state.visApi) + '</td></tr>'
       + '<tr><td class="dim">Rückkehr</td><td>' + esc(state.returnInfo || '—') + '</td></tr>'
@@ -620,6 +628,9 @@
   if (!(saved >= 0 && saved < APPS.length)) saved = 0;
   state.keys = P.registerKeys();
   state.homeReturn = store('gh.homeReturn') !== 'off';
+  lastAutoReturn = parseInt(store('gh.returnAt'), 10) || 0;
+  ['homeInfo', 'returnInfo', 'lastLaunch'].forEach(function (k) { var v = store('gh.note.' + k); if (v) state[k] = v + ' (gespeichert)'; });
+  state.bootInfo = 'Seite geladen ' + new Date().toLocaleTimeString() + (store('gh.returnAt') && Date.now() - parseInt(store('gh.returnAt'), 10) < 30000 ? ' – direkt nach einer Rückkehr NEU geladen' : '');
   setTimeout(snapshotRunning, 2000);
   fit();
   tickClock();
