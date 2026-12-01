@@ -430,7 +430,7 @@
   function onHidden() {
     if (!state.homeReturn || !P.hasTizen) return;
     var now = Date.now();
-    if (now - ownLaunchAt < 4000) return;                          // wir haben selbst etwas geöffnet
+    if (now - ownLaunchAt < 15000 || watchTimer) return;           // wir haben selbst etwas geöffnet
     if (now - lastAutoReturn < 4000) { state.homeInfo = 'Home doppelt → Samsung-Startseite bleibt'; return; }
     var before = runningBefore;
     setTimeout(function () {
@@ -440,7 +440,7 @@
         var fresh = (ids || []).filter(function (id) { return id !== self && (!before || before.indexOf(id) < 0) && !HOME_LIKE.test(id); });
         state.newApps = fresh.length ? fresh.join(', ') : 'keine';
         if (fresh.length) { state.homeInfo = 'andere App geöffnet (' + fresh[0] + ') → warte, bis sie zu ist'; watchReturn(fresh[0], fresh[0]); return; }
-        comeBack('Home erkannt');
+        comeBack('Home erkannt (keine neue App)');
       });
     }, 1200);
   }
@@ -453,7 +453,7 @@
   function watchReturn(appId, name) {
     stopWatch();
     if (!P.canWatch()) { state.returnInfo = 'nicht verfügbar (kein getAppsContext)'; return; }
-    var started = Date.now(), seen = false, tick = 0, asking = false;
+    var started = Date.now(), seen = false, tick = 0, asking = false, seenVisible = false;
     state.returnInfo = 'beobachte ' + name;
     watchTimer = setInterval(function () {
       var age = Date.now() - started;
@@ -468,8 +468,10 @@
         asking = true;
         var t0 = Date.now();
         P.appVisible(appId, function (vis) {
-          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : 'funktioniert (' + (Date.now() - t0) + ' ms)';
-          if (vis !== false) { asking = false; return; }
+          state.visApi = vis === null ? 'keine Antwort vom TV (Port 8001)' : (vis ? 'sichtbar' : 'nicht sichtbar') + ' (' + (Date.now() - t0) + ' ms)' + (seenVisible || vis ? '' : ' – noch nie sichtbar gemeldet');
+          store('gh.note.visApi', state.visApi);
+          if (vis === true) seenVisible = true;
+          if (vis !== false || !seenVisible) { asking = false; return; }   // erst nach einmal 'sichtbar' trauen
           P.appVisible(appId, function (vis2) {          // sofort gegenprüfen
             asking = false;
             if (vis2 === false && watchTimer) { stopWatch(); note('returnInfo', 'Home in ' + name); comeBack('Home in ' + name); }
@@ -496,7 +498,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.1.1 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.1.2 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
@@ -629,7 +631,7 @@
   state.keys = P.registerKeys();
   state.homeReturn = store('gh.homeReturn') !== 'off';
   lastAutoReturn = parseInt(store('gh.returnAt'), 10) || 0;
-  ['homeInfo', 'returnInfo', 'lastLaunch'].forEach(function (k) { var v = store('gh.note.' + k); if (v) state[k] = v + ' (gespeichert)'; });
+  ['homeInfo', 'returnInfo', 'lastLaunch', 'visApi'].forEach(function (k) { var v = store('gh.note.' + k); if (v) state[k] = v + ' (gespeichert)'; });
   state.bootInfo = 'Seite geladen ' + new Date().toLocaleTimeString() + (store('gh.returnAt') && Date.now() - parseInt(store('gh.returnAt'), 10) < 30000 ? ' – direkt nach einer Rückkehr NEU geladen' : '');
   setTimeout(snapshotRunning, 2000);
   fit();
