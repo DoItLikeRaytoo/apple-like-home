@@ -420,7 +420,7 @@
   var HOME_LIKE = /home|launcher|eden|smarthub|menu|panel|volume|notification|toast|ime|keyboard/i;
   var runningBefore = null;
   // Am S95F beobachtet: beim Home-Drücken startet kurz Samsungs Gaming-Hub-Dienst (Samsung-Startseite lädt ihre Reihen)
-  var HOME_SIGNAL = /^com\.samsung\.tv\.ghservice$|\.Service$/;
+  var HOME_SIGNAL = /^com\.samsung\.tv\.ghservice$|^GHI3a0zMSx\./;
   function snapshotRunning() { P.runningApps(function (ids) { if (ids) runningBefore = ids; }); }
   function note(key, text) { state[key] = text; store('gh.note.' + key, text); }
   function comeBack(why) {
@@ -529,7 +529,7 @@
 
   // ---------- Diagnose ----------
   function drawDiag() {
-    var inf = P.info(), h = '<h2>Apple Like 1.2.3 – Diagnose</h2>';
+    var inf = P.info(), h = '<h2>Apple Like 1.2.4 – Diagnose</h2>';
     h += '<table>'
       + '<tr><td class="dim">Samsung-Plattform</td><td>' + (inf.tizen ? '<span class="ok">ja</span>' : '<span class="bad">nein (Browser-Vorschau)</span>') + '</td></tr>'
       + (inf.tizen ? '<tr><td class="dim">Tizen-Version</td><td>' + esc(inf.platform) + '</td></tr><tr><td class="dim">Eigene App-ID</td><td class="mono">' + esc(inf.self) + '</td></tr>' : '')
